@@ -1,0 +1,1596 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Урок 1 · Школьная доска: Multi-Head Attention на поварах, яблоках и гаечном ключе</title>
+  <style>
+    :root {
+      --wood-top: #7c4a26;
+      --wood-mid: #5a3318;
+      --wood-dark: #3d210e;
+      --chalk-white: #f4f3ec;
+      --chalk-yellow: #fcd34d;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #0d1c17;
+      font-family: 'Segoe UI', 'Inter', system-ui, -apple-system, sans-serif;
+      color: var(--chalk-white);
+      user-select: none;
+    }
+
+    .classroom {
+      display: flex;
+      flex-direction: column;
+      width: 100vw;
+      height: 100vh;
+      background: linear-gradient(180deg, #10231c 0%, #0a1712 100%);
+      padding: 8px 10px 0;
+    }
+
+    .board-frame {
+      position: relative;
+      flex: 1 1 auto;
+      min-height: 0;
+      border: 10px solid var(--wood-mid);
+      border-top-color: var(--wood-top);
+      border-bottom-width: 15px;
+      border-bottom-color: var(--wood-dark);
+      border-radius: 8px;
+      box-shadow:
+        inset 0 0 70px rgba(0, 0, 0, 0.58),
+        0 10px 28px rgba(0, 0, 0, 0.65);
+      background: radial-gradient(ellipse at 50% 45%, #214538 0%, #163128 58%, #10241d 100%);
+      overflow: hidden;
+    }
+
+    .board-canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    .scene-badge {
+      position: absolute;
+      top: 10px;
+      right: 14px;
+      z-index: 5;
+      background: rgba(11, 25, 20, 0.65);
+      border: 1px solid rgba(244, 243, 236, 0.18);
+      border-radius: 999px;
+      padding: 4px 12px;
+      font-size: 12px;
+      font-weight: 600;
+      color: #cbd5e1;
+      pointer-events: none;
+    }
+
+    .pause-hint {
+      position: absolute;
+      top: 10px;
+      left: 14px;
+      z-index: 5;
+      background: rgba(11, 25, 20, 0.55);
+      border: 1px solid rgba(244, 243, 236, 0.14);
+      border-radius: 999px;
+      padding: 4px 11px;
+      font-size: 11.5px;
+      color: #94a3b8;
+      pointer-events: none;
+    }
+
+    .pause-hint.paused {
+      color: #fcd34d;
+      border-color: rgba(252, 211, 77, 0.5);
+      background: rgba(252, 211, 77, 0.12);
+    }
+
+    .start-overlay {
+      position: absolute;
+      inset: 0;
+      z-index: 20;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 16px;
+      background: rgba(12, 26, 21, 0.75);
+      backdrop-filter: blur(2px);
+      padding: 24px;
+      text-align: center;
+      transition: opacity 0.35s ease;
+    }
+
+    .start-overlay.hidden {
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .start-title {
+      font-family: 'Comic Sans MS', 'Caveat', 'Segoe Print', cursive, sans-serif;
+      font-size: clamp(23px, 3.6vw, 42px);
+      color: var(--chalk-white);
+      text-shadow: 0 2px 12px rgba(0, 0, 0, 0.65);
+      max-width: 820px;
+      line-height: 1.25;
+    }
+
+    .start-sub {
+      font-size: clamp(14px, 1.5vw, 17px);
+      color: #cbd5e1;
+      max-width: 640px;
+      line-height: 1.5;
+    }
+
+    .start-btn {
+      margin-top: 6px;
+      background: #d97706;
+      color: #fff;
+      border: 2px solid #fbbf24;
+      border-radius: 999px;
+      padding: 13px 34px;
+      font-size: 17px;
+      font-weight: 700;
+      cursor: pointer;
+      box-shadow: 0 6px 20px rgba(217, 119, 6, 0.45);
+      transition: transform 0.15s ease, background 0.15s ease;
+    }
+
+    .start-btn:hover { background: #b45309; transform: translateY(-1px) scale(1.02); }
+    .start-btn:active { transform: scale(0.98); }
+
+    .chalk-tray-props {
+      position: absolute;
+      right: 22px;
+      bottom: 0;
+      z-index: 6;
+      display: flex;
+      align-items: flex-end;
+      gap: 10px;
+      pointer-events: none;
+      opacity: 0.9;
+    }
+
+    .chalk-stick {
+      width: 34px;
+      height: 7px;
+      border-radius: 3px;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
+    }
+
+    .chalk-eraser-prop {
+      width: 58px;
+      height: 15px;
+      border-radius: 3px 3px 1px 1px;
+      background: linear-gradient(180deg, #9a6338 0%, #6b4222 60%, #2b2b2b 60%, #1c1c1c 100%);
+      box-shadow: 0 2px 5px rgba(0, 0, 0, 0.65);
+    }
+
+    .controls {
+      flex: 0 0 auto;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px 8px;
+      padding: 7px 4px 8px;
+    }
+
+    .ctrl-group {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      flex-wrap: wrap;
+    }
+
+    .btn {
+      background: #1e352d;
+      color: #f1f5f9;
+      border: 1px solid #35584b;
+      border-radius: 7px;
+      padding: 5px 10px;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .btn:hover { background: #29493e; border-color: #538472; }
+    .btn.primary { background: #d97706; border-color: #f59e0b; color: #fff; }
+    .btn.primary:hover { background: #b45309; }
+    .btn.active { background: #0f766e; border-color: #2dd4bf; color: #fff; }
+
+    .scene-pills {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-wrap: wrap;
+    }
+
+    .pill {
+      background: #162922;
+      color: #cbd5e1;
+      border: 1px solid #2b4a3f;
+      border-radius: 999px;
+      padding: 3px 8px;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+
+    .pill:hover { border-color: #fcd34d; color: #fff; }
+    .pill.current {
+      background: #fcd34d;
+      color: #142620;
+      border-color: #fcd34d;
+    }
+
+    @media (max-width: 720px) {
+      .classroom { padding: 5px 5px 0; }
+      .board-frame { border-width: 6px; border-bottom-width: 10px; }
+      .chalk-tray-props, .pause-hint { display: none; }
+      .btn { padding: 4px 8px; font-size: 11.5px; }
+      .pill { padding: 2px 6px; font-size: 10px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="classroom">
+    <div class="board-frame" id="boardFrame">
+      <canvas id="bgCanvas" class="board-canvas"></canvas>
+      <canvas id="drawCanvas" class="board-canvas"></canvas>
+      <canvas id="fxCanvas" class="board-canvas"></canvas>
+
+      <div class="pause-hint" id="pauseHint">Пробел — пауза / дальше · ← → шаги</div>
+      <div class="scene-badge" id="sceneBadge">Доска 1 из 11</div>
+
+      <div class="start-overlay" id="startOverlay">
+        <div class="start-title">Урок 1 · Многоголовое внимание:<br>повара, яблоки и гаечный ключ</div>
+        <div class="start-sub">
+          Пошаговый разбор без пропусков смысла: предложения быстро пишутся прямо мелом на доске,
+          рисуются схемы и стираются губкой. В любой момент жми <strong>Пробел</strong>, чтобы поставить на паузу и спокойно прочитать.
+        </div>
+        <button class="start-btn" id="startBtn">▶ Начать урок у доски</button>
+      </div>
+
+      <div class="chalk-tray-props" aria-hidden="true">
+        <div class="chalk-stick" style="background:#f4f3ec"></div>
+        <div class="chalk-stick" style="background:#fcd34d; width:26px"></div>
+        <div class="chalk-stick" style="background:#67e8f9; width:22px"></div>
+        <div class="chalk-stick" style="background:#fda4af; width:20px"></div>
+        <div class="chalk-eraser-prop"></div>
+      </div>
+    </div>
+
+    <div class="controls">
+      <div class="ctrl-group">
+        <button class="btn primary" id="playPauseBtn" title="Пробел">▶ Старт</button>
+        <button class="btn" id="prevBtn" title="Стрелка влево">⏮ Шаг</button>
+        <button class="btn" id="nextBtn" title="Стрелка вправо">⏭ Шаг</button>
+        <button class="btn" id="restartBtn">↺ Сначала</button>
+      </div>
+
+      <div class="scene-pills" id="scenePills"></div>
+
+      <div class="ctrl-group">
+        <button class="btn active" id="voiceBtn">🔊 Озвучка: ВКЛ</button>
+        <button class="btn active" id="sfxBtn">🖍 Мел: ВКЛ</button>
+        <button class="btn" id="speedBtn">⚡ 1.0×</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+  (() => {
+    const boardFrame = document.getElementById('boardFrame');
+    const bgCanvas = document.getElementById('bgCanvas');
+    const drawCanvas = document.getElementById('drawCanvas');
+    const fxCanvas = document.getElementById('fxCanvas');
+    const bgCtx = bgCanvas.getContext('2d');
+    const ctx = drawCanvas.getContext('2d');
+    const fxCtx = fxCanvas.getContext('2d');
+
+    const startOverlay = document.getElementById('startOverlay');
+    const startBtn = document.getElementById('startBtn');
+    const playPauseBtn = document.getElementById('playPauseBtn');
+    const prevBtn = document.getElementById('prevBtn');
+    const nextBtn = document.getElementById('nextBtn');
+    const restartBtn = document.getElementById('restartBtn');
+    const voiceBtn = document.getElementById('voiceBtn');
+    const sfxBtn = document.getElementById('sfxBtn');
+    const speedBtn = document.getElementById('speedBtn');
+    const sceneBadge = document.getElementById('sceneBadge');
+    const pauseHint = document.getElementById('pauseHint');
+    const scenePillsEl = document.getElementById('scenePills');
+
+    const LW = 1080;
+    const LH = 620;
+    let cw = 1080, ch = 620, dpr = 1;
+    let scale = 1, offX = 0, offY = 0;
+
+    // Audio
+    let audioCtx = null;
+    let sfxEnabled = true;
+    let voiceEnabled = true;
+    const speeds = [0.85, 1.0, 1.35];
+    let speedIdx = 1;
+
+    function ensureAudio() {
+      if (!audioCtx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (AC) audioCtx = new AC();
+      }
+      if (audioCtx && audioCtx.state === 'suspended') {
+        audioCtx.resume().catch(() => {});
+      }
+    }
+
+    function playChalkTick() {
+      if (!sfxEnabled || !audioCtx) return;
+      try {
+        const now = audioCtx.currentTime;
+        const dur = 0.038;
+        const buf = audioCtx.createBuffer(1, Math.floor(audioCtx.sampleRate * dur), audioCtx.sampleRate);
+        const data = buf.getChannelData(0);
+        for (let i = 0; i < data.length; i++) {
+          data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (data.length * 0.45));
+        }
+        const src = audioCtx.createBufferSource();
+        src.buffer = buf;
+        const filter = audioCtx.createBiquadFilter();
+        filter.type = 'bandpass';
+        filter.frequency.value = 2600 + Math.random() * 1400;
+        filter.Q.value = 2.4;
+        const gain = audioCtx.createGain();
+        gain.gain.value = 0.038;
+        src.connect(filter).connect(gain).connect(audioCtx.destination);
+        src.start(now);
+      } catch (_) {}
+    }
+
+    function playEraserWhoosh() {
+      if (!sfxEnabled || !audioCtx) return;
+      try {
+        const now = audioCtx.currentTime;
+        const dur = 0.6;
+        const buf = audioCtx.createBuffer(1, Math.floor(audioCtx.sampleRate * dur), audioCtx.sampleRate);
+        const data = buf.getChannelData(0);
+        for (let i = 0; i < data.length; i++) {
+          data[i] = (Math.random() * 2 - 1) * Math.sin((i / data.length) * Math.PI);
+        }
+        const src = audioCtx.createBufferSource();
+        src.buffer = buf;
+        const filter = audioCtx.createBiquadFilter();
+        filter.type = 'lowpass';
+        filter.frequency.value = 580;
+        const gain = audioCtx.createGain();
+        gain.gain.value = 0.13;
+        src.connect(filter).connect(gain).connect(audioCtx.destination);
+        src.start(now);
+      } catch (_) {}
+    }
+
+    function speakText(plainText) {
+      if (!('speechSynthesis' in window)) return;
+      try { window.speechSynthesis.cancel(); } catch (_) {}
+      if (!voiceEnabled || !plainText) return;
+      try {
+        const utter = new SpeechSynthesisUtterance(plainText);
+        utter.lang = 'ru-RU';
+        utter.rate = Math.min(1.5, 1.06 * speeds[speedIdx]);
+        utter.pitch = 1.0;
+        const voices = window.speechSynthesis.getVoices();
+        const ru = voices.find(v => v.lang && v.lang.toLowerCase().startsWith('ru'));
+        if (ru) utter.voice = ru;
+        window.speechSynthesis.speak(utter);
+      } catch (_) {}
+    }
+
+    function stopVoice() {
+      if ('speechSynthesis' in window) {
+        try { window.speechSynthesis.cancel(); } catch (_) {}
+      }
+    }
+
+    const dust = [];
+    function spawnDust(lx, ly, color, count = 1) {
+      const px = offX + lx * scale;
+      const py = offY + ly * scale;
+      for (let i = 0; i < count; i++) {
+        dust.push({
+          x: px + (Math.random() - 0.5) * 6,
+          y: py + (Math.random() - 0.5) * 6,
+          vx: (Math.random() - 0.5) * 0.7,
+          vy: 0.4 + Math.random() * 1.1,
+          r: 1 + Math.random() * 1.8,
+          alpha: 0.75,
+          color
+        });
+      }
+    }
+
+    function renderBackground() {
+      bgCtx.clearRect(0, 0, cw, ch);
+      for (let i = 0; i < 28; i++) {
+        const x = ((i * 197) % 100) / 100 * cw;
+        const y = ((i * 131) % 100) / 100 * ch;
+        const r = 65 + (i % 5) * 38;
+        const g = bgCtx.createRadialGradient(x, y, 4, x, y, r);
+        g.addColorStop(0, 'rgba(244, 243, 236, 0.028)');
+        g.addColorStop(1, 'rgba(244, 243, 236, 0)');
+        bgCtx.fillStyle = g;
+        bgCtx.beginPath();
+        bgCtx.arc(x, y, r, 0, Math.PI * 2);
+        bgCtx.fill();
+      }
+      bgCtx.fillStyle = 'rgba(255,255,255,0.03)';
+      for (let i = 0; i < 260; i++) {
+        const x = ((i * 353 + 17) % 1000) / 1000 * cw;
+        const y = ((i * 619 + 43) % 1000) / 1000 * ch;
+        bgCtx.fillRect(x, y, 1.5, 1.5);
+      }
+    }
+
+    function resize() {
+      const rect = boardFrame.getBoundingClientRect();
+      cw = Math.max(300, rect.width);
+      ch = Math.max(220, rect.height);
+      dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+      [bgCanvas, drawCanvas, fxCanvas].forEach(c => {
+        c.width = Math.floor(cw * dpr);
+        c.height = Math.floor(ch * dpr);
+      });
+      bgCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      fxCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      const availW = cw - 24;
+      const availH = ch - 28;
+      scale = Math.min(availW / LW, availH / LH);
+      offX = (cw - LW * scale) / 2;
+      offY = 18 + (availH - LH * scale) / 2;
+
+      renderBackground();
+      redrawCurrentState();
+    }
+
+    function toX(x) { return offX + x * scale; }
+    function toY(y) { return offY + y * scale; }
+
+    function chalkStyle(color = '#f4f3ec', width = 3) {
+      ctx.strokeStyle = color;
+      ctx.fillStyle = color;
+      ctx.lineWidth = Math.max(1.3, width * scale);
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.shadowColor = color;
+      ctx.shadowBlur = 1.5 * scale;
+    }
+
+    function drawChalkLine(x1, y1, x2, y2, color, width = 3, p = 1, dashed = false) {
+      if (p <= 0) return null;
+      const ex = x1 + (x2 - x1) * p;
+      const ey = y1 + (y2 - y1) * p;
+      ctx.save();
+      chalkStyle(color, width);
+      if (dashed) ctx.setLineDash([9 * scale, 6 * scale]);
+      ctx.globalAlpha = 0.94;
+      ctx.beginPath();
+      ctx.moveTo(toX(x1), toY(y1));
+      ctx.lineTo(toX(ex), toY(ey));
+      ctx.stroke();
+      ctx.globalAlpha = 0.3;
+      ctx.beginPath();
+      ctx.moveTo(toX(x1 + 0.8), toY(y1 + 0.8));
+      ctx.lineTo(toX(ex + 0.8), toY(ey - 0.6));
+      ctx.stroke();
+      ctx.restore();
+      return { x: ex, y: ey, color };
+    }
+
+    function drawUnderline(cx, y, w, color, p = 1) {
+      if (p <= 0) return null;
+      const x1 = cx - w / 2;
+      const x2 = cx + w / 2;
+      drawChalkLine(x1, y, x2, y - 1.5, color, 3.0, p);
+      return drawChalkLine(x1 + 12, y + 6, x2 - 12, y + 5, color, 1.8, Math.max(0, (p - 0.25) / 0.75));
+    }
+
+    function drawChalkRect(x, y, w, h, color, width = 2.6, p = 1, fillAlpha = 0) {
+      if (p <= 0) return null;
+      const perim = 2 * (w + h);
+      const dist = perim * p;
+      ctx.save();
+      chalkStyle(color, width);
+      if (fillAlpha > 0 && p > 0.6) {
+        ctx.globalAlpha = fillAlpha * ((p - 0.6) / 0.4);
+        ctx.fillRect(toX(x), toY(y), w * scale, h * scale);
+      }
+      ctx.globalAlpha = 0.93;
+      ctx.beginPath();
+      ctx.moveTo(toX(x), toY(y));
+      let tip = { x, y, color };
+      if (dist <= w) {
+        tip = { x: x + dist, y, color };
+        ctx.lineTo(toX(tip.x), toY(tip.y));
+      } else if (dist <= w + h) {
+        ctx.lineTo(toX(x + w), toY(y));
+        tip = { x: x + w, y: y + (dist - w), color };
+        ctx.lineTo(toX(tip.x), toY(tip.y));
+      } else if (dist <= 2 * w + h) {
+        ctx.lineTo(toX(x + w), toY(y));
+        ctx.lineTo(toX(x + w), toY(y + h));
+        tip = { x: x + w - (dist - w - h), y: y + h, color };
+        ctx.lineTo(toX(tip.x), toY(tip.y));
+      } else {
+        ctx.lineTo(toX(x + w), toY(y));
+        ctx.lineTo(toX(x + w), toY(y + h));
+        ctx.lineTo(toX(x), toY(y + h));
+        tip = { x, y: y + h - (dist - 2 * w - h), color };
+        ctx.lineTo(toX(tip.x), toY(tip.y));
+      }
+      ctx.stroke();
+      ctx.restore();
+      return tip;
+    }
+
+    function drawChalkEllipse(cx, cy, rx, ry, color, width = 2.6, p = 1, fillAlpha = 0) {
+      if (p <= 0) return null;
+      const ang = -Math.PI / 2 + Math.PI * 2 * p;
+      ctx.save();
+      chalkStyle(color, width);
+      if (fillAlpha > 0 && p > 0.7) {
+        ctx.globalAlpha = fillAlpha * ((p - 0.7) / 0.3);
+        ctx.beginPath();
+        ctx.ellipse(toX(cx), toY(cy), rx * scale, ry * scale, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 0.95;
+      ctx.beginPath();
+      ctx.ellipse(toX(cx), toY(cy), rx * scale, ry * scale, 0, -Math.PI / 2, ang);
+      ctx.stroke();
+      ctx.restore();
+      return { x: cx + Math.cos(ang) * rx, y: cy + Math.sin(ang) * ry, color };
+    }
+
+    function drawChalkArcArrow(x1, y1, cx, cy, x2, y2, color, width = 3.2, p = 1) {
+      if (p <= 0) return null;
+      ctx.save();
+      chalkStyle(color, width);
+      ctx.globalAlpha = 0.95;
+      const steps = Math.max(4, Math.floor(32 * p));
+      ctx.beginPath();
+      let tx = x1, ty = y1, ptx = x1, pty = y1;
+      for (let i = 0; i <= steps; i++) {
+        const t = (i / steps) * p;
+        const mt = 1 - t;
+        ptx = tx; pty = ty;
+        tx = mt * mt * x1 + 2 * mt * t * cx + t * t * x2;
+        ty = mt * mt * y1 + 2 * mt * t * cy + t * t * y2;
+        if (i === 0) ctx.moveTo(toX(tx), toY(ty));
+        else ctx.lineTo(toX(tx), toY(ty));
+      }
+      ctx.stroke();
+      if (p > 0.88) {
+        const a = Math.atan2(ty - pty, tx - ptx);
+        const hl = 14;
+        ctx.beginPath();
+        ctx.moveTo(toX(tx), toY(ty));
+        ctx.lineTo(toX(tx - hl * Math.cos(a - 0.42)), toY(ty - hl * Math.sin(a - 0.42)));
+        ctx.moveTo(toX(tx), toY(ty));
+        ctx.lineTo(toX(tx - hl * Math.cos(a + 0.42)), toY(ty - hl * Math.sin(a + 0.42)));
+        ctx.stroke();
+      }
+      ctx.restore();
+      return { x: tx, y: ty, color };
+    }
+
+    function drawChalkText(text, x, y, color = '#f4f3ec', size = 26, align = 'center', p = 1, bold = false) {
+      if (p <= 0) return null;
+      const shownLen = Math.max(1, Math.ceil(text.length * p));
+      const shown = text.slice(0, shownLen);
+      ctx.save();
+      ctx.font = `${bold ? '700 ' : ''}${Math.round(size * scale)}px "Comic Sans MS", "Caveat", "Segoe Print", cursive, sans-serif`;
+      ctx.fillStyle = color;
+      ctx.textAlign = align;
+      ctx.textBaseline = 'middle';
+      ctx.shadowColor = color;
+      ctx.shadowBlur = 1.3 * scale;
+      ctx.globalAlpha = 0.96;
+      ctx.fillText(shown, toX(x), toY(y));
+      const wLogical = ctx.measureText(shown).width / scale;
+      ctx.restore();
+      let tipX = x;
+      if (align === 'left') tipX = x + wLogical;
+      else if (align === 'center') tipX = x + wLogical / 2;
+      return { x: tipX, y, color };
+    }
+
+    // Fast multi-line chalk sentence writer (snappy reveal across lines)
+    function drawChalkLines(lines, x, startY, lineH, color = '#f4f3ec', size = 25, align = 'left', p = 1, bold = false) {
+      if (p <= 0) return null;
+      const totalChars = lines.reduce((s, l) => s + l.length, 0);
+      let budget = Math.max(1, Math.ceil(totalChars * p));
+      let tip = null;
+      for (let i = 0; i < lines.length; i++) {
+        if (budget <= 0) break;
+        const line = lines[i];
+        const take = Math.min(line.length, budget);
+        const lp = take / Math.max(1, line.length);
+        tip = drawChalkText(line, x, startY + i * lineH, color, size, align, lp, bold);
+        budget -= take;
+      }
+      return tip;
+    }
+
+    // Illustrations
+    function drawPlate(cx, cy, label, color, p, flavorHeights = [0.6, 0.4, 0.8, 0.5], highlight = false, showBars = true) {
+      if (p <= 0) return null;
+      const p1 = Math.min(1, p / 0.42);
+      const p2 = Math.max(0, Math.min(1, (p - 0.25) / 0.4));
+      const p3 = Math.max(0, Math.min(1, (p - 0.55) / 0.45));
+      let tip = drawChalkEllipse(cx, cy, 78, 25, highlight ? '#fcd34d' : color, highlight ? 4.0 : 2.6, p1, highlight ? 0.16 : 0.07);
+      if (p2 > 0) {
+        drawChalkEllipse(cx, cy - 2, 54, 15, color, 1.9, p2, 0.1);
+        if (p2 > 0.45) {
+          const sp = (p2 - 0.45) / 0.55;
+          drawChalkArcArrow(cx - 18, cy - 28, cx - 25, cy - 45, cx - 12, cy - 56, 'rgba(244,243,236,0.45)', 1.7, sp);
+          drawChalkArcArrow(cx + 15, cy - 28, cx + 22, cy - 45, cx + 9, cy - 56, 'rgba(244,243,236,0.45)', 1.7, sp);
+        }
+      }
+      if (p3 > 0) {
+        tip = drawChalkText(label, cx, cy + 44, highlight ? '#fcd34d' : '#f4f3ec', 23, 'center', p3, true);
+        if (showBars && flavorHeights.length) {
+          const cols = ['#fdba74', '#67e8f9', '#86efac', '#fda4af'];
+          for (let i = 0; i < flavorHeights.length; i++) {
+            const bx = cx - 40 + i * 22;
+            const bh = 30 * flavorHeights[i] * p3;
+            drawChalkRect(bx, cy + 94 - bh, 13, bh, cols[i % cols.length], 1.7, 1, 0.42);
+          }
+        }
+      }
+      return tip;
+    }
+
+    function drawChef(cx, cy, name, role, color, p, sz = 0.9) {
+      if (p <= 0) return null;
+      const p1 = Math.min(1, p / 0.4);
+      const p2 = Math.max(0, Math.min(1, (p - 0.3) / 0.4));
+      const p3 = Math.max(0, Math.min(1, (p - 0.6) / 0.4));
+      let tip = drawChalkEllipse(cx, cy - 44 * sz, 28 * sz, 17 * sz, color, 2.7, p1, 0.1);
+      if (p1 > 0.35) {
+        const hp = (p1 - 0.35) / 0.65;
+        drawChalkEllipse(cx - 19 * sz, cy - 37 * sz, 14 * sz, 12 * sz, color, 2.3, hp, 0.1);
+        drawChalkEllipse(cx + 19 * sz, cy - 37 * sz, 14 * sz, 12 * sz, color, 2.3, hp, 0.1);
+        drawChalkRect(cx - 23 * sz, cy - 27 * sz, 46 * sz, 12 * sz, color, 2.3, hp, 0.14);
+      }
+      if (p2 > 0) {
+        tip = drawChalkEllipse(cx, cy + 8 * sz, 23 * sz, 21 * sz, color, 2.7, p2, 0.06);
+        if (p2 > 0.55) {
+          drawChalkEllipse(cx - 8 * sz, cy + 4 * sz, 3 * sz, 3 * sz, color, 2, 1, 1);
+          drawChalkEllipse(cx + 8 * sz, cy + 4 * sz, 3 * sz, 3 * sz, color, 2, 1, 1);
+          drawChalkArcArrow(cx - 8 * sz, cy + 14 * sz, cx, cy + 21 * sz, cx + 8 * sz, cy + 14 * sz, color, 2, 0.85);
+        }
+      }
+      if (p3 > 0) {
+        drawChalkText(name, cx, cy + 46 * sz, color, 21, 'center', p3, true);
+        if (role) tip = drawChalkText(role, cx, cy + 70 * sz, '#cbd5e1', 17, 'center', p3, false);
+      }
+      return tip;
+    }
+
+    function drawApple(cx, cy, color, p) {
+      if (p <= 0) return null;
+      let tip = drawChalkEllipse(cx, cy, 24, 22, color, 2.8, Math.min(1, p / 0.7), 0.22);
+      if (p > 0.68) {
+        const sp = (p - 0.68) / 0.32;
+        drawChalkLine(cx, cy - 22, cx + 4, cy - 35, '#86efac', 2.6, sp);
+        tip = drawChalkEllipse(cx + 12, cy - 31, 8, 4.5, '#86efac', 2.1, sp, 0.35);
+      }
+      return tip;
+    }
+
+    function drawPear(cx, cy, color, p) {
+      if (p <= 0) return null;
+      let tip = drawChalkEllipse(cx, cy + 6, 21, 18, color, 2.6, Math.min(1, p / 0.55), 0.22);
+      if (p > 0.45) {
+        drawChalkEllipse(cx, cy - 11, 13, 14, color, 2.5, Math.min(1, (p - 0.45) / 0.35), 0.22);
+      }
+      if (p > 0.78) {
+        tip = drawChalkLine(cx, cy - 25, cx + 3, cy - 35, '#86efac', 2.5, (p - 0.78) / 0.22);
+      }
+      return tip;
+    }
+
+    function drawBigEyes(cx, cy, color, p) {
+      if (p <= 0) return null;
+      let tip = drawChalkEllipse(cx - 20, cy, 17, 11, color, 2.8, Math.min(1, p / 0.5), 0.14);
+      if (p > 0.4) {
+        tip = drawChalkEllipse(cx + 20, cy, 17, 11, color, 2.8, Math.min(1, (p - 0.4) / 0.5), 0.14);
+      }
+      if (p > 0.78) {
+        drawChalkEllipse(cx - 24, cy + 1, 5, 5, color, 2.2, 1, 1);
+        drawChalkEllipse(cx + 16, cy + 1, 5, 5, color, 2.2, 1, 1);
+      }
+      return tip;
+    }
+
+    function drawSpoon(x1, y1, x2, y2, color, p) {
+      if (p <= 0) return null;
+      let tip = drawChalkLine(x1, y1, x2, y2, color, 4.0, Math.min(1, p / 0.68));
+      if (p > 0.65) {
+        tip = drawChalkEllipse(x2, y2, 21, 11, color, 3.2, (p - 0.65) / 0.35, 0.32);
+      }
+      return tip;
+    }
+
+    function drawWrenchIcon(cx, cy, color, p) {
+      if (p <= 0) return null;
+      let tip = drawChalkLine(cx - 22, cy + 16, cx + 15, cy - 15, color, 5.2, Math.min(1, p / 0.55));
+      if (p > 0.5) {
+        const sp = (p - 0.5) / 0.5;
+        drawChalkEllipse(cx + 20, cy - 18, 11, 9, color, 3.0, sp, 0.15);
+        tip = drawChalkEllipse(cx - 26, cy + 20, 8, 7, color, 2.8, sp, 0.15);
+      }
+      return tip;
+    }
+
+    // =========================================================================
+    // 11 ATOMIC BOARDS — EVERY SINGLE LOGICAL BRIDGE WRITTEN ON THE CHALKBOARD!
+    // Snappy text write (drawTime ~ 850–1250ms), then calm reading hold (holdTime)
+    // =========================================================================
+    const SCENES = [
+      {
+        id: 0,
+        short: '1. Урок 1',
+        wipeBefore: false,
+        steps: [
+          {
+            drawMs: 950, holdMs: 2800,
+            voice: 'Урок первый. Устройство многоголового внимания: повара, яблоки и гаечный ключ.',
+            draw(p) {
+              drawChalkText('Урок 1', 540, 72, '#fcd34d', 30, 'center', Math.min(1, p * 2.5), true);
+              drawChalkText('Устройство многоголового внимания', 540, 148, '#f4f3ec', 42, 'center', Math.max(0, Math.min(1, (p - 0.1) * 1.8)), true);
+              let tip = drawChalkText('(Multi-Head Attention — на пальцах)', 540, 206, '#67e8f9', 30, 'center', Math.max(0, Math.min(1, (p - 0.45) * 2.2)));
+              if (p > 0.72) tip = drawUnderline(540, 240, 620, '#fcd34d', (p - 0.72) / 0.28);
+              return tip;
+            }
+          },
+          {
+            drawMs: 1050, holdMs: 3600,
+            voice: 'Мы разберём формулу из работы Антропик без единого чёрного ящика. Главный вопрос: почему из эн векторов на эм головах снова получается эн векторов, а не эм умножить на эн?',
+            draw(p) {
+              drawChalkLines([
+                'Разберём знаменитую формулу Anthropic по самым простым шагам.',
+                'Главный вопрос, на котором спотыкаются почти все:'
+              ], 540, 322, 42, '#f4f3ec', 26, 'center', Math.min(1, p * 1.8));
+              return drawChalkLines([
+                '«Почему из N векторов, прошедших через M голов,',
+                'получается снова N векторов, а НЕ M × N ?»'
+              ], 540, 442, 46, '#fda4af', 31, 'center', Math.max(0, (p - 0.45) * 1.9), true);
+            }
+          }
+        ]
+      },
+
+      {
+        id: 1,
+        short: '2. Конвейер',
+        wipeBefore: true,
+        steps: [
+          {
+            drawMs: 950, holdMs: 2800,
+            voice: 'Шаг первый. Представьте себе длинную кухню, через которую едет конвейер.',
+            draw(p) {
+              drawChalkText('Шаг 1. Представьте длинную кухню с конвейером:', 60, 48, '#fcd34d', 28, 'left', Math.min(1, p * 2.2), true);
+              drawChalkLine(65, 345, 1015, 345, '#94a3b8', 4, Math.max(0, (p - 0.25) * 1.8));
+              drawChalkLine(65, 363, 1015, 363, '#64748b', 2.4, Math.max(0, (p - 0.3) * 1.8), true);
+              let tip = null;
+              for (let i = 0; i < 6; i++) {
+                const rp = Math.max(0, Math.min(1, (p - 0.45 - i * 0.06) * 4));
+                if (rp > 0) tip = drawChalkEllipse(125 + i * 165, 378, 10, 10, '#94a3b8', 2.2, rp);
+              }
+              return tip;
+            }
+          },
+          {
+            drawMs: 1100, holdMs: 3400,
+            voice: 'По конвейеру едут ровно эн — то есть четыре тарелки с супом. По одной тарелке на каждое слово предложения: гаечный, ключ, лежит, тут.',
+            draw(p) {
+              drawChalkText('По нему едут ровно N = 4 тарелки с супом — по одной на каждое слово:', 60, 96, '#f4f3ec', 24, 'left', Math.min(1, p * 2.5));
+              const words = [
+                { x: 175, w: '«гаечный»', c: '#fcd34d' },
+                { x: 415, w: '«ключ»', c: '#67e8f9' },
+                { x: 660, w: '«лежит»', c: '#f4f3ec' },
+                { x: 900, w: '«тут»', c: '#f4f3ec' }
+              ];
+              let tip = null;
+              words.forEach((it, i) => {
+                const sp = Math.max(0, Math.min(1, (p - 0.2 - i * 0.16) / 0.4));
+                if (sp > 0) tip = drawPlate(it.x, 312, it.w, it.c, sp, [], false, false);
+              });
+              return tip;
+            }
+          },
+          {
+            drawMs: 1100, holdMs: 3800,
+            voice: 'Внутри каждой тарелки не просто текст, а букет вкусов — вектор чисел: сколько в слове металла, воды, мужского рода, действия.',
+            draw(p) {
+              drawChalkLines([
+                'Внутри каждой тарелки — «букет вкусов» (вектор из чисел):',
+                'сколько в слове металла, воды, мужского рода, действия.'
+              ], 60, 146, 34, '#cbd5e1', 22, 'left', Math.min(1, p * 2.4));
+              const flavors = [
+                { x: 175, f: [0.92, 0.18, 0.85, 0.15] },
+                { x: 415, f: [0.45, 0.45, 0.55, 0.2] },
+                { x: 660, f: [0.15, 0.1, 0.3, 0.92] },
+                { x: 900, f: [0.1, 0.15, 0.2, 0.35] }
+              ];
+              const cols = ['#fdba74', '#67e8f9', '#86efac', '#fda4af'];
+              let tip = null;
+              flavors.forEach((it) => {
+                for (let i = 0; i < 4; i++) {
+                  const bx = it.x - 40 + i * 22;
+                  const bh = 32 * it.f[i] * Math.max(0, Math.min(1, (p - 0.25) * 2));
+                  if (bh > 0.5) tip = drawChalkRect(bx, 412 - bh, 13, bh, cols[i], 1.7, 1, 0.42);
+                }
+              });
+              drawChalkText('■ металл     ■ вода     ■ муж. род     ■ действие', 540, 446, '#cbd5e1', 19, 'center', Math.max(0, (p - 0.45) * 2));
+              return tip;
+            }
+          },
+          {
+            drawMs: 900, holdMs: 3600,
+            voice: 'Весь этот конвейер с четырьмя тарелками вместе и называется общей шиной памяти, или матрицей икс.',
+            draw(p) {
+              drawChalkRect(60, 488, 960, 88, '#86efac', 2.6, Math.min(1, p * 1.8), 0.08);
+              return drawChalkLines([
+                'Этот конвейер из N тарелок = общая шина памяти (Residual Stream) — матрица X.',
+                'Запомним: в самом начале на конвейере ровно N = 4 тарелки.'
+              ], 540, 518, 34, '#86efac', 23, 'center', Math.max(0, (p - 0.2) * 2), true);
+            }
+          }
+        ]
+      },
+
+      {
+        id: 2,
+        short: '3. Миф M×N',
+        wipeBefore: true,
+        steps: [
+          {
+            drawMs: 1000, holdMs: 3200,
+            voice: 'Шаг второй. Вдоль конвейера стоят эм поваров — это головы внимания. Например, два повара: один по смыслу, второй по грамматике.',
+            draw(p) {
+              drawChalkText('Шаг 2. Вдоль конвейера стоят M = 2 повара (головы внимания):', 60, 48, '#fcd34d', 27, 'left', Math.min(1, p * 2.4), true);
+              drawChalkText('Когда люди слышат «2 головы», в голове рисуется ложная картинка:', 60, 94, '#fda4af', 24, 'left', Math.max(0, (p - 0.25) * 2.2));
+              drawChef(470, 225, 'Повар 1', '(Смысл)', '#fdba74', Math.max(0, (p - 0.35) * 2), 0.78);
+              return drawChef(470, 415, 'Повар 2', '(Грамматика)', '#67e8f9', Math.max(0, (p - 0.55) * 2.2), 0.78);
+            }
+          },
+          {
+            drawMs: 1000, holdMs: 3200,
+            voice: 'Кажется, что четыре тарелки заехали к двум поварам, каждый выдал по четыре свои тарелки — и на столе стало восемь тарелок!',
+            draw(p) {
+              drawChalkText('4 тарелки', 155, 290, '#f4f3ec', 28, 'center', Math.min(1, p * 2.4), true);
+              drawChalkEllipse(155, 342, 62, 20, '#f4f3ec', 2.4, Math.min(1, p * 2.4));
+              drawChalkArcArrow(228, 320, 315, 250, 400, 235, '#fdba74', 3.2, Math.max(0, (p - 0.2) * 2.2));
+              drawChalkArcArrow(228, 355, 315, 410, 400, 415, '#67e8f9', 3.2, Math.max(0, (p - 0.3) * 2.2));
+              drawChalkArcArrow(545, 235, 625, 235, 695, 235, '#fda4af', 3.2, Math.max(0, (p - 0.45) * 2.4));
+              drawChalkArcArrow(545, 415, 625, 415, 695, 415, '#fda4af', 3.2, Math.max(0, (p - 0.55) * 2.4));
+              return drawChalkLines([
+                '4 + 4 = 8 тарелок',
+                '(M × N) ??'
+              ], 865, 310, 42, '#fda4af', 30, 'center', Math.max(0, (p - 0.65) * 2.8), true);
+            }
+          },
+          {
+            drawMs: 850, holdMs: 3200,
+            voice: 'Перечёркиваем! Это миф. Повара вообще не ставят на конвейер новых тарелок.',
+            draw(p) {
+              drawChalkLine(100, 145, 980, 485, '#fb7185', 8, Math.min(1, p * 2.5));
+              drawChalkLine(980, 145, 100, 485, '#fb7185', 8, Math.max(0, Math.min(1, (p - 0.3) * 2.5)));
+              return drawChalkText('НЕТ! Повара вообще НЕ ставят на стол новых тарелок!', 540, 558, '#fda4af', 31, 'center', Math.max(0, (p - 0.5) * 2.2), true);
+            }
+          }
+        ]
+      },
+
+      {
+        id: 3,
+        short: '4. Специи ΔX',
+        wipeBefore: true,
+        steps: [
+          {
+            drawMs: 950, holdMs: 3000,
+            voice: 'Шаг третий — как происходит на самом деле. Конвейер как вёз четыре тарелки, так и везёт те же самые четыре тарелки.',
+            draw(p) {
+              drawChalkText('Шаг 3. Реальность: конвейер везёт ТЕ ЖЕ N = 4 тарелки', 60, 48, '#86efac', 28, 'left', Math.min(1, p * 2.2), true);
+              drawChalkLine(80, 420, 1000, 420, '#94a3b8', 3.6, Math.max(0, (p - 0.25) * 2));
+              let tip = null;
+              ['«гаечный»', '«ключ»', '«лежит»', '«тут»'].forEach((w, i) => {
+                const sp = Math.max(0, (p - 0.35 - i * 0.1) * 2.8);
+                if (sp > 0) {
+                  drawChalkEllipse(190 + i * 230, 402, 72, 22, i === 1 ? '#fcd34d' : '#f4f3ec', i === 1 ? 3.6 : 2.4, Math.min(1, sp), 0.09);
+                  tip = drawChalkText(w, 190 + i * 230, 446, i === 1 ? '#fcd34d' : '#f4f3ec', 22, 'center', Math.min(1, sp), true);
+                }
+              });
+              return tip;
+            }
+          },
+          {
+            drawMs: 1100, holdMs: 3600,
+            voice: 'Повар один по смыслу и Повар два по грамматике просто наклоняются и подсыпают в эти тарелки каждый свою щепотку специй: дельта икс один и дельта икс два.',
+            draw(p) {
+              drawChalkText('Повара просто подсыпают в них каждый свою щепотку специй (ΔX₁ и ΔX₂):', 60, 94, '#f4f3ec', 23, 'left', Math.min(1, p * 2.5));
+              drawChef(305, 200, 'Повар 1', '(Смысл)', '#fdba74', Math.max(0, (p - 0.15) * 2.2), 0.85);
+              drawChef(775, 200, 'Повар 2', '(Грамматика)', '#67e8f9', Math.max(0, (p - 0.35) * 2.2), 0.85);
+              drawChalkArcArrow(340, 275, 385, 325, 412, 374, '#fdba74', 4.0, Math.max(0, (p - 0.55) * 2.4));
+              drawChalkText('+ ΔX₁', 265, 330, '#fdba74', 25, 'center', Math.max(0, (p - 0.55) * 2.4), true);
+              drawChalkArcArrow(735, 275, 595, 315, 445, 374, '#67e8f9', 4.0, Math.max(0, (p - 0.65) * 2.8));
+              return drawChalkText('+ ΔX₂', 690, 330, '#67e8f9', 25, 'center', Math.max(0, (p - 0.65) * 2.8), true);
+            }
+          },
+          {
+            drawMs: 1000, holdMs: 3800,
+            voice: 'Поэтому новая тарелка — это старая тарелка икс плюс специя первого повара плюс специя второго повара. Тарелок всё ещё эн — просто вкус стал богаче!',
+            draw(p) {
+              drawChalkRect(60, 492, 960, 94, '#86efac', 2.6, Math.min(1, p * 1.8), 0.08);
+              return drawChalkLines([
+                'X_new  =  X  +  ΔX₁  +  ΔX₂   (тарелок всё ещё ровно N!)',
+                'Никаких M × N тарелок: просто в каждой тарелке на M оттенков вкуса больше.'
+              ], 540, 524, 36, '#86efac', 23, 'center', Math.max(0, (p - 0.2) * 2), true);
+            }
+          }
+        ]
+      },
+
+      {
+        id: 4,
+        short: '5. Яблоки (условие)',
+        wipeBefore: true,
+        steps: [
+          {
+            drawMs: 1050, holdMs: 3600,
+            voice: 'Шаг четвёртый. Но в учебниках пишут не сложение, а склейку Конкат и умножение на матрицу дубль-вэ-о. Почему это одно и то же? Проверим на яблоках и грушах!',
+            draw(p) {
+              drawChalkText('Шаг 4. Фокус с кассой: почему Concat × Wᴼ = Сумма?', 60, 48, '#fcd34d', 28, 'left', Math.min(1, p * 2.2), true);
+              return drawChalkLines([
+                'В учебниках пишут: «склеить головы (Concat) и умножить на матрицу Wᴼ».',
+                'Почему работа Anthropic утверждает, что это строго равно сложению?',
+                'Проверим за 5 секунд на яблоках и грушах в магазине!'
+              ], 60, 108, 38, '#f4f3ec', 24, 'left', Math.max(0, (p - 0.2) * 1.9));
+            }
+          },
+          {
+            drawMs: 1050, holdMs: 3400,
+            voice: 'Допустим, Повар один принёс два яблока — это хэд один равно двум. Цена одного яблока десять рублей — это дубль-вэ один о.',
+            draw(p) {
+              drawChalkRect(65, 265, 950, 125, 'rgba(253,164,175,0.45)', 2.2, Math.min(1, p * 1.8), 0.05);
+              drawApple(130, 330, '#fda4af', Math.max(0, (p - 0.1) * 2.4));
+              drawApple(192, 330, '#fda4af', Math.max(0, (p - 0.22) * 2.4));
+              return drawChalkLines([
+                'Повар №1 принёс 2 яблока  →  head₁ = 2',
+                'Цена одного яблока: 10 ₽  →  W₁ᴼ = 10'
+              ], 255, 310, 40, '#fda4af', 25, 'left', Math.max(0, (p - 0.3) * 2), true);
+            }
+          },
+          {
+            drawMs: 1050, holdMs: 3400,
+            voice: 'А Повар два принёс три груши — хэд два равно трём. Цена груши двадцать рублей — это дубль-вэ два о. Сколько всего денег?',
+            draw(p) {
+              drawChalkRect(65, 420, 950, 125, 'rgba(252,211,77,0.45)', 2.2, Math.min(1, p * 1.8), 0.05);
+              drawPear(115, 485, '#fcd34d', Math.max(0, (p - 0.1) * 2.4));
+              drawPear(168, 485, '#fcd34d', Math.max(0, (p - 0.2) * 2.4));
+              drawPear(221, 485, '#fcd34d', Math.max(0, (p - 0.3) * 2.4));
+              return drawChalkLines([
+                'Повар №2 принёс 3 груши   →  head₂ = 3',
+                'Цена одной груши: 20 ₽   →  W₂ᴼ = 20     (Сколько всего денег?)'
+              ], 275, 465, 40, '#fcd34d', 25, 'left', Math.max(0, (p - 0.35) * 2), true);
+            }
+          }
+        ]
+      },
+
+      {
+        id: 5,
+        short: '6. Два способа',
+        wipeBefore: true,
+        steps: [
+          {
+            drawMs: 1050, holdMs: 3600,
+            voice: 'Способ первый, Конкат умножить на дубль-вэ-о: сваливаем яблоки и груши в один общий чек два и три и пробиваем по длинному прайсу десять и двадцать — выходит восемьдесят рублей.',
+            draw(p) {
+              drawChalkText('Считаем сумму двумя способами — и сравниваем:', 540, 46, '#fcd34d', 28, 'center', Math.min(1, p * 2.4), true);
+              drawChalkRect(48, 92, 452, 310, '#67e8f9', 2.6, Math.min(1, p * 1.6), 0.06);
+              drawChalkText('Способ 1: Concat × Wᴼ', 274, 130, '#67e8f9', 26, 'center', Math.min(1, p * 2.2), true);
+              return drawChalkLines([
+                'Свалить всё в один длинный чек:',
+                '   [ 2 яблока | 3 груши ]',
+                'и пробить по общему прайсу [10 ; 20]:',
+                '   2·10 + 3·20 = 80 ₽'
+              ], 72, 188, 46, '#f4f3ec', 22, 'left', Math.max(0, (p - 0.25) * 1.8));
+            }
+          },
+          {
+            drawMs: 1050, holdMs: 3600,
+            voice: 'Способ второй, сумма: Повар один сам пробил свои яблоки на двадцать рублей, Повар два сам пробил груши на шестьдесят рублей, и деньги сложили в общую копилку — те же восемьдесят рублей!',
+            draw(p) {
+              drawChalkText('≡', 540, 245, '#86efac', 62, 'center', Math.min(1, p * 3), true);
+              drawChalkRect(580, 92, 452, 310, '#fcd34d', 2.6, Math.min(1, p * 1.6), 0.06);
+              drawChalkText('Способ 2: Сумма (Anthropic)', 806, 130, '#fcd34d', 26, 'center', Math.min(1, p * 2.2), true);
+              return drawChalkLines([
+                'Повар 1 сам пробил яблоки:',
+                '   2 · 10 ₽ = 20 ₽',
+                'Повар 2 сам пробил груши (3·20 = 60 ₽)',
+                'Сложили в кассу: 20 + 60 = 80 ₽!'
+              ], 604, 188, 46, '#f4f3ec', 22, 'left', Math.max(0, (p - 0.25) * 1.8));
+            }
+          },
+          {
+            drawMs: 1100, holdMs: 4400,
+            voice: 'Это буквально одно и то же действие! Склейка Конкат нужна только чтобы видеокарте было быстрее считать за один заход. А по смыслу каждый повар просто независимо считает свою добавку и кладёт её в общую кассу!',
+            draw(p) {
+              drawChalkRect(48, 434, 984, 152, '#86efac', 2.6, Math.min(1, p * 1.7), 0.08);
+              drawChalkText('Concat(head₁, …, head_M) · Wᴼ   ≡   ∑ headᵢ · Wᵢᴼ', 540, 470, '#86efac', 27, 'center', Math.max(0, (p - 0.15) * 2.2), true);
+              return drawChalkLines([
+                '• Зачем тогда Concat? Только для скорости GPU (одно большое умножение).',
+                '• А по смыслу каждый повар независимо считает свою добавку и прибавляет её к X!'
+              ], 72, 518, 36, '#f4f3ec', 21, 'left', Math.max(0, (p - 0.4) * 2));
+            }
+          }
+        ]
+      },
+
+      {
+        id: 6,
+        short: '7. Загадка ключа',
+        wipeBefore: true,
+        steps: [
+          {
+            drawMs: 1000, holdMs: 3200,
+            voice: 'Шаг пятый. Как повар вообще понимает, какую именно специю подсыпать в тарелку? Посмотрим на слово ключ.',
+            draw(p) {
+              drawChalkText('Шаг 5. Как повар решает, ЧТО именно сыпать?', 60, 48, '#fcd34d', 28, 'left', Math.min(1, p * 2.4), true);
+              drawChalkText('Посмотрим на тарелку со словом «ключ». Само по себе оно загадка:', 60, 98, '#f4f3ec', 24, 'left', Math.max(0, (p - 0.2) * 2.2));
+              drawPlate(540, 225, '«ключ» ???', '#67e8f9', Math.max(0, (p - 0.35) * 2), [], true, false);
+              return drawChalkText('Дверной?          Гаечный?          Или родник в лесу?', 540, 322, '#fda4af', 26, 'center', Math.max(0, (p - 0.6) * 2.5), true);
+            }
+          },
+          {
+            drawMs: 1100, holdMs: 4200,
+            voice: 'Чтобы разгадать слово по контексту, каждому повару выдали ровно два инструмента: глаза — матрицу дубль-вэ ку-ка, куда смотреть, и ложку — матрицу дубль-вэ о-вэ, что именно зачерпнуть и переложить.',
+            draw(p) {
+              drawChalkText('Поэтому каждому повару выдали ровно ДВА инструмента:', 60, 390, '#86efac', 25, 'left', Math.min(1, p * 2.5), true);
+              drawChalkRect(60, 425, 455, 145, '#fcd34d', 2.4, Math.max(0, (p - 0.2) * 2), 0.06);
+              drawBigEyes(135, 480, '#fcd34d', Math.max(0, (p - 0.3) * 2.4));
+              drawChalkLines([
+                '1. ГЛАЗА: Wᵢ^QK = Wᵢ^Q · (Wᵢ^K)ᵀ',
+                'Решают, КУДА смотреть на столе.'
+              ], 195, 472, 38, '#fcd34d', 21, 'left', Math.max(0, (p - 0.35) * 2.2), true);
+
+              drawChalkRect(565, 425, 455, 145, '#67e8f9', 2.4, Math.max(0, (p - 0.5) * 2.2), 0.06);
+              drawSpoon(605, 515, 650, 470, '#67e8f9', Math.max(0, (p - 0.6) * 2.6));
+              return drawChalkLines([
+                '2. ЛОЖКА: Wᵢ^OV = Wᵢ^V · Wᵢ^O',
+                'Решает, ЧТО зачерпнуть и переложить.'
+              ], 680, 472, 38, '#67e8f9', 21, 'left', Math.max(0, (p - 0.65) * 2.8), true);
+            }
+          }
+        ]
+      },
+
+      {
+        id: 7,
+        short: '8. Глаза (W_QK)',
+        wipeBefore: true,
+        steps: [
+          {
+            drawMs: 1000, holdMs: 3200,
+            voice: 'Шаг шестой — работают глаза. Повар один по смыслу стоит над тарелкой ключ и оглядывает все остальные тарелки на конвейере.',
+            draw(p) {
+              drawChalkText('Шаг 6. Работают ГЛАЗА повара — матрица W₁^QK', 60, 46, '#fcd34d', 28, 'left', Math.min(1, p * 2.4), true);
+              drawChalkText('Повар №1 (Смысл) стоит над «ключом» и оглядывает все тарелки на столе:', 60, 92, '#f4f3ec', 23, 'left', Math.max(0, (p - 0.2) * 2.2));
+              drawChalkLine(65, 520, 1015, 520, '#94a3b8', 3.4, Math.max(0, (p - 0.3) * 2));
+              const words = [
+                { x: 175, w: '«гаечный»', c: '#fcd34d', h: false },
+                { x: 430, w: '«ключ» ?', c: '#67e8f9', h: true },
+                { x: 690, w: '«лежит»', c: '#94a3b8', h: false },
+                { x: 915, w: '«тут»', c: '#94a3b8', h: false }
+              ];
+              let tip = null;
+              words.forEach((it, i) => {
+                const sp = Math.max(0, Math.min(1, (p - 0.35 - i * 0.1) / 0.35));
+                if (sp > 0) tip = drawPlate(it.x, 492, it.w, it.c, sp, [], it.h, false);
+              });
+              return tip;
+            }
+          },
+          {
+            drawMs: 1100, holdMs: 4200,
+            voice: 'Его глаза загораются на слове гаечный! Он выставляет веса внимания а один: гаечному даёт ноль девять, а словам лежит и тут почти ноль.',
+            draw(p) {
+              drawChef(430, 215, 'Повар 1', '(Смысл)', '#fdba74', Math.min(1, p * 2.2), 0.85);
+              drawBigEyes(430, 305, '#fcd34d', Math.max(0, (p - 0.2) * 2.5));
+              drawChalkLines([
+                '«Ага! Вот подсказка —',
+                'это ГАЕЧНЫЙ ключ!»'
+              ], 615, 195, 36, '#fcd34d', 24, 'left', Math.max(0, (p - 0.3) * 2.2), true);
+              let tip = null;
+              if (p > 0.45) {
+                const ap = (p - 0.45) / 0.55;
+                tip = drawChalkArcArrow(392, 320, 240, 335, 180, 448, '#fcd34d', 6.0, ap);
+                drawChalkText('Вес A₁ = 0.90 !', 215, 352, '#fcd34d', 28, 'center', ap, true);
+                drawChalkArcArrow(468, 320, 600, 355, 685, 448, 'rgba(148,163,184,0.45)', 1.8, ap);
+                drawChalkText('0.05', 605, 366, '#94a3b8', 19, 'center', ap);
+                drawChalkArcArrow(472, 320, 745, 335, 910, 448, 'rgba(148,163,184,0.35)', 1.4, ap);
+                drawChalkText('0.03', 770, 352, '#94a3b8', 19, 'center', ap);
+              }
+              return tip;
+            }
+          }
+        ]
+      },
+
+      {
+        id: 8,
+        short: '9. Ложка (W_OV)',
+        wipeBefore: true,
+        steps: [
+          {
+            drawMs: 1000, holdMs: 3400,
+            voice: 'Шаг седьмой — работает ложка. Увидев слово гаечный, повар не вываливает его тарелку целиком в ключ.',
+            draw(p) {
+              drawChalkText('Шаг 7. Работает ЛОЖКА повара — матрица W₁^OV = W₁^V · W₁^O', 60, 46, '#86efac', 27, 'left', Math.min(1, p * 2.4), true);
+              drawChalkText('Повар НЕ вываливает всю тарелку «гаечный» целиком в «ключ»!', 60, 92, '#fda4af', 24, 'left', Math.max(0, (p - 0.2) * 2.2), true);
+              drawPlate(215, 460, '«гаечный»', '#fcd34d', Math.max(0, (p - 0.35) * 2.2), [], false, false);
+              return drawPlate(835, 460, '«ключ»', '#67e8f9', Math.max(0, (p - 0.5) * 2.4), [], true, false);
+            }
+          },
+          {
+            drawMs: 1150, holdMs: 4400,
+            voice: 'Его ложка работает в два такта: дубль-вэ вэ вылавливает только суть — вкус железа и инструмента, а дубль-вэ о переводит её на общий язык рецептов кухни.',
+            draw(p) {
+              drawChalkLines([
+                '1) Матрица W₁^V вылавливает только суть: «вкус железа и инструмента».',
+                '2) Матрица W₁^O переводит эту суть на общий язык рецептов кухни (d_model).'
+              ], 60, 146, 36, '#f4f3ec', 22, 'left', Math.min(1, p * 2.0));
+              drawSpoon(310, 355, 215, 440, '#fdba74', Math.max(0, (p - 0.3) * 2.2));
+              drawWrenchIcon(525, 275, '#fdba74', Math.max(0, (p - 0.5) * 2.4));
+              drawChalkArcArrow(248, 425, 525, 255, 795, 425, '#fdba74', 5.2, Math.max(0, (p - 0.52) * 2.2));
+              return drawChalkText('+ «инструмент / металл»', 525, 345, '#fdba74', 26, 'center', Math.max(0, (p - 0.68) * 3.0), true);
+            }
+          },
+          {
+            drawMs: 850, holdMs: 3200,
+            voice: 'Эта поправка капает в тарелку ключ — и вектор слова сдвигается в сторону инструментов!',
+            draw(p) {
+              return drawChalkText('Тарелка «ключ» теперь пахнет металлом и инструментом!', 540, 565, '#86efac', 26, 'center', Math.min(1, p * 2.4), true);
+            }
+          }
+        ]
+      },
+
+      {
+        id: 9,
+        short: '10. Повар №2',
+        wipeBefore: true,
+        steps: [
+          {
+            drawMs: 1050, holdMs: 3600,
+            voice: 'Шаг восьмой. В это же самое время Повар два по грамматике работает параллельно — своими глазами и своей ложкой.',
+            draw(p) {
+              drawChalkText('Шаг 8. Параллельно работает Повар №2 (Грамматика)', 60, 48, '#67e8f9', 28, 'left', Math.min(1, p * 2.4), true);
+              drawChalkLines([
+                'Пока Повар №1 уточнял смысл, Повар №2 смотрел на те же тарелки',
+                'своими глазами (W₂^QK) и зачерпывал своей ложкой (W₂^OV):'
+              ], 60, 100, 36, '#f4f3ec', 23, 'left', Math.max(0, (p - 0.2) * 2.0));
+              drawChef(540, 240, 'Повар 2', '(Грамматика)', '#67e8f9', Math.max(0, (p - 0.38) * 2.2), 0.9);
+              drawPlate(215, 455, '«гаечный»', '#fcd34d', Math.max(0, (p - 0.5) * 2.4), [], false, false);
+              return drawPlate(855, 455, '«ключ»', '#67e8f9', Math.max(0, (p - 0.6) * 2.6), [], true, false);
+            }
+          },
+          {
+            drawMs: 1100, holdMs: 4200,
+            voice: 'Он замечает, что гаечный стоит в мужском роде и именительном падеже, и подсыпает эту грамматическую поправку в ту же самую тарелку ключ! Оба повара обновили одну тарелку.',
+            draw(p) {
+              drawChalkArcArrow(255, 425, 535, 315, 815, 425, '#67e8f9', 5.0, Math.min(1, p * 2.0));
+              drawChalkText('+ «мужской род, им. падеж» (W₂^OV)', 535, 368, '#67e8f9', 26, 'center', Math.max(0, (p - 0.2) * 2.2), true);
+              drawChalkRect(60, 520, 960, 74, '#86efac', 2.4, Math.max(0, (p - 0.5) * 2.2), 0.08);
+              return drawChalkText('Оба повара обновили ОДНУ и ту же тарелку «ключ» — без лишних тарелок!', 540, 557, '#86efac', 24, 'center', Math.max(0, (p - 0.58) * 2.5), true);
+            }
+          }
+        ]
+      },
+
+      {
+        id: 10,
+        short: '11. Вся формула',
+        wipeBefore: true,
+        steps: [
+          {
+            drawMs: 1000, holdMs: 3200,
+            voice: 'Шаг девятый — финал! Смотрим на страшную формулу Anthropic целиком. Теперь каждый символ в ней на своём месте.',
+            draw(p) {
+              drawChalkText('Финал. Вот вся формула Anthropic — теперь без единого секрета:', 540, 48, '#fcd34d', 29, 'center', Math.min(1, p * 2.4), true);
+              drawChalkRect(55, 102, 970, 118, 'rgba(244,243,236,0.38)', 2.6, Math.min(1, p * 1.8), 0.06);
+              drawChalkText('X_new  =', 165, 162, '#86efac', 38, 'center', Math.min(1, p * 3), true);
+              drawChalkText('X', 292, 162, '#f4f3ec', 42, 'center', Math.max(0, (p - 0.16) * 3), true);
+              drawChalkText('+', 358, 162, '#f4f3ec', 38, 'center', Math.max(0, (p - 0.26) * 3), true);
+              drawChalkText('∑', 432, 162, '#fdba74', 50, 'center', Math.max(0, (p - 0.36) * 3), true);
+              drawChalkText('Aᵢ', 532, 162, '#fcd34d', 40, 'center', Math.max(0, (p - 0.48) * 3), true);
+              drawChalkText('·  X  ·', 636, 162, '#f4f3ec', 38, 'center', Math.max(0, (p - 0.6) * 3), true);
+              return drawChalkText('( Wᵢ^V · Wᵢ^O )', 845, 162, '#67e8f9', 38, 'center', Math.max(0, (p - 0.7) * 3.5), true);
+            }
+          },
+          {
+            drawMs: 1150, holdMs: 5200,
+            voice: 'Икс — те же эн тарелок на конвейере. Сумма — складываем специи всех эм поваров. А итое — глаза повара, куда смотреть. Дубль-вэ вэ на дубль-вэ о — ложка, что переложить. Вот и вся магия многоголового внимания!',
+            draw(p) {
+              drawChalkArcArrow(292, 224, 225, 290, 160, 335, '#f4f3ec', 2.8, Math.min(1, p * 3));
+              drawChalkText('Те же N тарелок', 160, 368, '#f4f3ec', 23, 'center', Math.min(1, p * 3), true);
+              drawChalkText('(Residual Stream)', 160, 398, '#94a3b8', 18, 'center', Math.min(1, p * 3));
+
+              drawChalkArcArrow(432, 224, 415, 325, 405, 428, '#fdba74', 2.8, Math.max(0, (p - 0.2) * 3));
+              drawChalkText('Складываем специи', 405, 460, '#fdba74', 23, 'center', Math.max(0, (p - 0.2) * 3), true);
+              drawChalkText('всех M поваров', 405, 488, '#fdba74', 19, 'center', Math.max(0, (p - 0.2) * 3));
+
+              drawChalkArcArrow(532, 224, 575, 290, 620, 335, '#fcd34d', 2.8, Math.max(0, (p - 0.42) * 3));
+              drawChalkText('Глаза повара i', 630, 368, '#fcd34d', 23, 'center', Math.max(0, (p - 0.42) * 3), true);
+              drawChalkText('куда смотреть (Wᵢ^QK)', 630, 398, '#fcd34d', 18, 'center', Math.max(0, (p - 0.42) * 3));
+
+              drawChalkArcArrow(845, 224, 865, 315, 885, 415, '#67e8f9', 2.8, Math.max(0, (p - 0.62) * 3));
+              drawChalkText('Ложка повара i', 885, 448, '#67e8f9', 23, 'center', Math.max(0, (p - 0.62) * 3), true);
+              drawChalkText('что переложить (Wᵢ^OV)', 885, 478, '#67e8f9', 18, 'center', Math.max(0, (p - 0.62) * 3));
+
+              return drawChalkText('Итог: N тарелок едут по ленте → M поваров досыпают в них свои специи!', 540, 565, '#86efac', 25, 'center', Math.max(0, (p - 0.78) * 4.5), true);
+            }
+          }
+        ]
+      }
+    ];
+
+    // Playback state
+    let sceneIdx = 0;
+    let stepIdx = 0;
+    let isPlaying = false;
+    let hasStarted = false;
+    let phase = 'idle';
+    let phaseStart = 0;
+    let pausedElapsed = 0;
+    let rafId = null;
+    let lastTickSound = 0;
+
+    SCENES.forEach((sc, idx) => {
+      const b = document.createElement('button');
+      b.className = 'pill' + (idx === 0 ? ' current' : '');
+      b.textContent = sc.short;
+      b.addEventListener('click', () => {
+        ensureAudio();
+        jumpToScene(idx, true);
+      });
+      scenePillsEl.appendChild(b);
+    });
+
+    function updateUI() {
+      const sc = SCENES[sceneIdx];
+      sceneBadge.textContent = `Доска ${sceneIdx + 1} из ${SCENES.length} · шаг ${stepIdx + 1}/${sc.steps.length}`;
+      Array.from(scenePillsEl.children).forEach((el, i) => {
+        el.classList.toggle('current', i === sceneIdx);
+      });
+      playPauseBtn.textContent = isPlaying ? '⏸ Пауза' : (phase === 'done' ? '↺ Повтор' : '▶ Продолжить');
+      if (hasStarted && !isPlaying && phase !== 'done') {
+        pauseHint.textContent = '⏸ ПАУЗА · Нажми Пробел, чтобы продолжить';
+        pauseHint.classList.add('paused');
+      } else {
+        pauseHint.textContent = 'Пробел — пауза / дальше · ← → шаги';
+        pauseHint.classList.remove('paused');
+      }
+    }
+
+    function renderSceneFrame(activeStepIdx, p) {
+      ctx.clearRect(0, 0, cw, ch);
+      const sc = SCENES[sceneIdx];
+      for (let i = 0; i < activeStepIdx; i++) {
+        sc.steps[i].draw(1);
+      }
+      let tip = null;
+      if (activeStepIdx < sc.steps.length && p > 0) {
+        tip = sc.steps[activeStepIdx].draw(p);
+      }
+      return tip;
+    }
+
+    function redrawCurrentState() {
+      if (!hasStarted) {
+        ctx.clearRect(0, 0, cw, ch);
+        SCENES[0].steps[0].draw(1);
+        return;
+      }
+      if (phase === 'wiping') return;
+      const st = SCENES[sceneIdx].steps[stepIdx];
+      const drawDur = (st ? st.drawMs : 950) / speeds[speedIdx];
+      const p = phase === 'hold' || phase === 'done' ? 1 : Math.min(1, pausedElapsed / drawDur);
+      renderSceneFrame(stepIdx, p);
+    }
+
+    function drawEraserWipe(wp) {
+      const wipeX = cw * Math.min(1, wp * 1.15);
+      ctx.save();
+      ctx.clearRect(0, 0, wipeX, ch);
+      const grad = ctx.createLinearGradient(Math.max(0, wipeX - 100), 0, wipeX, 0);
+      grad.addColorStop(0, 'rgba(244,243,236,0)');
+      grad.addColorStop(1, 'rgba(244,243,236,0.16)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(Math.max(0, wipeX - 100), 0, Math.min(100, wipeX), ch);
+      ctx.restore();
+
+      fxCtx.clearRect(0, 0, cw, ch);
+      const ey = ch * 0.48 + Math.sin(wp * Math.PI * 6) * (ch * 0.26);
+      const ew = 92, eh = 40;
+      fxCtx.save();
+      fxCtx.translate(wipeX - 18, ey);
+      fxCtx.rotate(-0.14);
+      fxCtx.fillStyle = '#252525';
+      fxCtx.fillRect(-ew / 2, -eh / 2, ew, eh);
+      fxCtx.fillStyle = '#8b5a2b';
+      fxCtx.fillRect(-ew / 2 + 4, -eh / 2 + 4, ew - 8, eh - 14);
+      fxCtx.restore();
+
+      if (Math.random() < 0.75) {
+        dust.push({
+          x: wipeX - 10,
+          y: ey + (Math.random() - 0.5) * 34,
+          vx: -1.3 - Math.random() * 1.5,
+          vy: 0.6 + Math.random() * 1.7,
+          r: 1.5 + Math.random() * 2.5,
+          alpha: 0.55,
+          color: '#f4f3ec'
+        });
+      }
+    }
+
+    function renderFX(tip) {
+      fxCtx.clearRect(0, 0, cw, ch);
+      if (tip && phase === 'drawing' && isPlaying) {
+        const px = toX(tip.x);
+        const py = toY(tip.y);
+        fxCtx.save();
+        fxCtx.translate(px, py);
+        fxCtx.rotate(-0.55);
+        fxCtx.fillStyle = tip.color || '#f4f3ec';
+        fxCtx.shadowColor = '#fff';
+        fxCtx.shadowBlur = 8;
+        fxCtx.fillRect(0, -3.5, 28, 7);
+        fxCtx.restore();
+      }
+      for (let i = dust.length - 1; i >= 0; i--) {
+        const d = dust[i];
+        d.x += d.vx;
+        d.y += d.vy;
+        d.alpha -= 0.02;
+        if (d.alpha <= 0) {
+          dust.splice(i, 1);
+          continue;
+        }
+        fxCtx.save();
+        fxCtx.globalAlpha = d.alpha;
+        fxCtx.fillStyle = d.color;
+        fxCtx.beginPath();
+        fxCtx.arc(d.x, d.y, d.r, 0, Math.PI * 2);
+        fxCtx.fill();
+        fxCtx.restore();
+      }
+    }
+
+    function beginStep(shouldWipe) {
+      const sc = SCENES[sceneIdx];
+      const st = sc.steps[stepIdx];
+      updateUI();
+      if (shouldWipe) {
+        phase = 'wiping';
+        phaseStart = performance.now();
+        pausedElapsed = 0;
+        stopVoice();
+        playEraserWhoosh();
+      } else {
+        phase = 'drawing';
+        phaseStart = performance.now();
+        pausedElapsed = 0;
+        speakText(st.voice);
+      }
+    }
+
+    function advanceNext() {
+      const sc = SCENES[sceneIdx];
+      if (stepIdx + 1 < sc.steps.length) {
+        stepIdx++;
+        beginStep(false);
+      } else if (sceneIdx + 1 < SCENES.length) {
+        sceneIdx++;
+        stepIdx = 0;
+        beginStep(SCENES[sceneIdx].wipeBefore);
+      } else {
+        phase = 'done';
+        isPlaying = false;
+        updateUI();
+        renderSceneFrame(sc.steps.length - 1, 1);
+        fxCtx.clearRect(0, 0, cw, ch);
+      }
+    }
+
+    function jumpToScene(idx, autoPlay) {
+      stopVoice();
+      startOverlay.classList.add('hidden');
+      hasStarted = true;
+      sceneIdx = Math.max(0, Math.min(SCENES.length - 1, idx));
+      stepIdx = 0;
+      isPlaying = autoPlay;
+      ctx.clearRect(0, 0, cw, ch);
+      beginStep(false);
+      if (!autoPlay) {
+        pausedElapsed = 99999;
+        phase = 'hold';
+        renderSceneFrame(0, 1);
+      }
+      updateUI();
+      startLoop();
+    }
+
+    function tick(now) {
+      if (!isPlaying) {
+        renderFX(null);
+        if (dust.length > 0) rafId = requestAnimationFrame(tick);
+        else rafId = null;
+        return;
+      }
+
+      if (phase === 'wiping') {
+        const wipeDur = 700 / speeds[speedIdx];
+        const wp = Math.min(1, (now - phaseStart) / wipeDur);
+        drawEraserWipe(wp);
+        if (wp >= 1) {
+          ctx.clearRect(0, 0, cw, ch);
+          fxCtx.clearRect(0, 0, cw, ch);
+          beginStep(false);
+        }
+      } else if (phase === 'drawing' || phase === 'hold') {
+        const st = SCENES[sceneIdx].steps[stepIdx];
+        const drawDur = st.drawMs / speeds[speedIdx];
+        const totalDur = (st.drawMs + st.holdMs) / speeds[speedIdx];
+        const elapsed = now - phaseStart;
+        pausedElapsed = elapsed;
+
+        if (elapsed < drawDur) {
+          phase = 'drawing';
+          const p = Math.min(1, elapsed / drawDur);
+          const tip = renderSceneFrame(stepIdx, p);
+          if (tip && Math.random() < 0.45) spawnDust(tip.x, tip.y, tip.color || '#f4f3ec', 1);
+          if (now - lastTickSound > 110) {
+            playChalkTick();
+            lastTickSound = now;
+          }
+          renderFX(tip);
+        } else if (elapsed < totalDur) {
+          phase = 'hold';
+          renderSceneFrame(stepIdx, 1);
+          renderFX(null);
+        } else {
+          advanceNext();
+        }
+      }
+
+      rafId = requestAnimationFrame(tick);
+    }
+
+    function startLoop() {
+      if (rafId) cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(tick);
+    }
+
+    function togglePlay() {
+      ensureAudio();
+      if (!hasStarted) return startLesson();
+      if (phase === 'done') return jumpToScene(0, true);
+      isPlaying = !isPlaying;
+      if (isPlaying) {
+        phaseStart = performance.now() - pausedElapsed;
+        const st = SCENES[sceneIdx].steps[stepIdx];
+        if (phase === 'drawing' && pausedElapsed < 250) speakText(st.voice);
+        startLoop();
+      } else {
+        stopVoice();
+      }
+      updateUI();
+    }
+
+    function startLesson() {
+      ensureAudio();
+      startOverlay.classList.add('hidden');
+      hasStarted = true;
+      sceneIdx = 0;
+      stepIdx = 0;
+      isPlaying = true;
+      beginStep(false);
+      startLoop();
+    }
+
+    startBtn.addEventListener('click', startLesson);
+    playPauseBtn.addEventListener('click', togglePlay);
+    restartBtn.addEventListener('click', () => { ensureAudio(); jumpToScene(0, true); });
+
+    prevBtn.addEventListener('click', () => {
+      ensureAudio();
+      if (!hasStarted) return startLesson();
+      stopVoice();
+      if (stepIdx > 0) {
+        stepIdx--;
+      } else if (sceneIdx > 0) {
+        sceneIdx--;
+        stepIdx = SCENES[sceneIdx].steps.length - 1;
+      }
+      ctx.clearRect(0, 0, cw, ch);
+      beginStep(false);
+      isPlaying = true;
+      startLoop();
+    });
+
+    nextBtn.addEventListener('click', () => {
+      ensureAudio();
+      if (!hasStarted) return startLesson();
+      stopVoice();
+      isPlaying = true;
+      advanceNext();
+      startLoop();
+    });
+
+    voiceBtn.addEventListener('click', () => {
+      voiceEnabled = !voiceEnabled;
+      voiceBtn.classList.toggle('active', voiceEnabled);
+      voiceBtn.textContent = voiceEnabled ? '🔊 Озвучка: ВКЛ' : '🔇 Озвучка: ВЫКЛ';
+      if (!voiceEnabled) stopVoice();
+    });
+
+    sfxBtn.addEventListener('click', () => {
+      ensureAudio();
+      sfxEnabled = !sfxEnabled;
+      sfxBtn.classList.toggle('active', sfxEnabled);
+      sfxBtn.textContent = sfxEnabled ? '🖍 Мел: ВКЛ' : '🖍 Мел: ВЫКЛ';
+    });
+
+    speedBtn.addEventListener('click', () => {
+      speedIdx = (speedIdx + 1) % speeds.length;
+      speedBtn.textContent = `⚡ ${speeds[speedIdx].toFixed(2).replace(/0$/, '')}×`;
+    });
+
+    window.addEventListener('keydown', (e) => {
+      if (e.code === 'Space') {
+        e.preventDefault();
+        togglePlay();
+      } else if (e.code === 'ArrowRight') {
+        nextBtn.click();
+      } else if (e.code === 'ArrowLeft') {
+        prevBtn.click();
+      }
+    });
+
+    window.addEventListener('resize', resize);
+    resize();
+    updateUI();
+  })();
+  </script>
+</body>
+</html>
